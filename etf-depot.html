@@ -1,0 +1,367 @@
+<title>ETF Depot</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: eine Spalte fürs Handy, drei Reiter unten (Übersicht, Käufe, Kurse), Kauf erfassen im Bottom-Sheet */
+:root {
+  --bg: #f2f5f9; --surface: #ffffff; --ink: #0e1a2b; --muted: #5a6a7f; --line: #dce3ec;
+  --accent: #1d4ed8; --accent-ink: #ffffff; --gain: #0b7a4b; --gain-bg: #e1f4ea; --loss: #b93a2d; --loss-bg: #fbe7e4;
+  --track: #e6ebf2; --shadow: 0 1px 2px rgba(14,26,43,.06), 0 6px 20px rgba(14,26,43,.05);
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1220; --surface: #131c2c; --ink: #e8eef7; --muted: #93a3b9; --line: #223047;
+    --accent: #7ba0ff; --accent-ink: #0b1220; --gain: #46d391; --gain-bg: #12342a; --loss: #ff8272; --loss-bg: #3a1f1d;
+    --track: #1d2a3e; --shadow: none; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1220; --surface: #131c2c; --ink: #e8eef7; --muted: #93a3b9; --line: #223047;
+  --accent: #7ba0ff; --accent-ink: #0b1220; --gain: #46d391; --gain-bg: #12342a; --loss: #ff8272; --loss-bg: #3a1f1d;
+  --track: #1d2a3e; --shadow: none; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.45;
+  padding-block: 12px 96px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+h1, h2 { margin: 0; font-weight: 600; }
+.topbar { display: flex; justify-content: space-between; align-items: baseline; padding-top: 4px; }
+.topbar h1 { font-size: 15px; letter-spacing: .02em; }
+.topbar span { color: var(--muted); font-size: 12px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: var(--shadow); min-width: 0; }
+.label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.hero .value { font-size: 36px; font-weight: 500; letter-spacing: -.02em; margin: 4px 0 8px; }
+.hero .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 13px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.chip.gain { color: var(--gain); background: var(--gain-bg); }
+.chip.loss { color: var(--loss); background: var(--loss-bg); }
+.chip.flat { color: var(--muted); background: var(--track); }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.kv b { display: block; font-weight: 500; font-size: 15px; margin-top: 2px; }
+.banner { background: var(--track); color: var(--muted); border-radius: 10px; padding: 9px 12px; font-size: 13px; }
+.banner.warn { background: var(--loss-bg); color: var(--loss); }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.section-head h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.pos { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-top: 1px solid var(--line); }
+.pos:first-child { border-top: 0; padding-top: 2px; }
+.pos .l1, .pos .l2 { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.pos .name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.pos .sub { color: var(--muted); font-size: 12.5px; }
+.bar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.est { color: var(--muted); font-size: 11px; }
+.gl.gain { color: var(--gain); } .gl.loss { color: var(--loss); } .gl.flat { color: var(--muted); }
+.chart { width: 100%; height: auto; display: block; }
+.chart text { fill: var(--muted); font-family: var(--mono); font-size: 9px; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .cost { fill: var(--track); stroke: var(--muted); stroke-width: 1.2; }
+.chart .valline { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 3 3; fill: none; }
+.chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.trade { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
+.trade:first-child { border-top: 0; }
+.trade .t { min-width: 0; }
+.trade .t b { font-weight: 600; overflow-wrap: anywhere; }
+.tag { font-size: 11px; font-weight: 600; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; margin-right: 6px; }
+.tag.buy { background: var(--gain-bg); color: var(--gain); } .tag.sell { background: var(--loss-bg); color: var(--loss); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.btn { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 11px 16px; font-weight: 600; min-height: 44px; }
+.btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+.btn.small { min-height: 34px; padding: 6px 10px; font-size: 13px; }
+.x { background: none; border: 0; color: var(--muted); font-size: 18px; width: 36px; height: 36px; border-radius: 8px; }
+.x:hover { background: var(--track); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label { font-size: 12px; color: var(--muted); }
+.field input, .field select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 44px; width: 100%; min-width: 0; }
+textarea { min-height: 110px; font-family: var(--mono); font-size: 13px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.priceRow { display: grid; grid-template-columns: 1fr 120px; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.priceRow:first-of-type { border-top: 0; }
+.nav { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); display: flex; justify-content: center; gap: 4px;
+  padding: 6px max(10px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px)); z-index: 5; }
+.nav button { flex: 1; max-width: 150px; background: none; border: 0; padding: 8px 4px; border-radius: 10px; color: var(--muted); font-size: 12px; font-weight: 500; min-height: 44px; }
+.nav button[aria-current="true"] { color: var(--accent); background: var(--track); }
+.fab { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 6; border-radius: 999px; padding: 13px 20px; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+.overlay { position: fixed; inset: 0; background: rgba(5,10,20,.55); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: var(--surface); width: 100%; max-width: 560px; border-radius: 18px 18px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px)); max-height: 92%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--track); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: none; border-radius: 8px; padding: 9px; font-weight: 600; color: var(--muted); min-height: 40px; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); }
+.empty { color: var(--muted); text-align: center; padding: 18px 8px; }
+details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
+.err { color: var(--loss); font-size: 13px; min-height: 18px; }
+@media (prefers-reduced-motion: no-preference) { .bar i { transition: width .4s ease; } }
+</style>
+
+<div class="wrap" id="app"></div>
+<button class="btn fab" id="fab" data-action="open-add" type="button">+ Kauf erfassen</button>
+<nav class="nav" id="nav" aria-label="Bereiche">
+  <button type="button" data-tab="home" aria-current="true">Übersicht</button>
+  <button type="button" data-tab="trades" aria-current="false">Käufe</button>
+  <button type="button" data-tab="prices" aria-current="false">Kurse</button>
+</nav>
+<div id="modal"></div>
+
+<script>
+(function () {
+  "use strict";
+  var DEMO = [
+    { id: "d1", type: "buy", name: "MSCI World ETF (Beispiel)", date: "2024-02-05", qty: 12, price: 78.4, fee: 0 },
+    { id: "d2", type: "buy", name: "MSCI World ETF (Beispiel)", date: "2024-08-12", qty: 10, price: 84.9, fee: 0 },
+    { id: "d3", type: "buy", name: "S&P 500 ETF (Beispiel)", date: "2024-05-06", qty: 20, price: 49.6, fee: 1 },
+    { id: "d4", type: "buy", name: "Emerging Markets ETF (Beispiel)", date: "2024-11-04", qty: 30, price: 31.2, fee: 0 }
+  ];
+  var DEMO_PRICES = { "msci-world-etf-beispiel": { price: 92.1, date: "2026-11-20" }, "s-p-500-etf-beispiel": { price: 61.3, date: "2026-11-20" }, "emerging-markets-etf-beispiel": { price: 29.8, date: "2026-11-20" } };
+
+  var state = { trades: [], prices: {}, tab: "home", loaded: false, slow: false, backend: "none", sheet: null, msg: "" };
+  var store = null; // { addTrade, delTrade, savePrices }
+  var $app = document.getElementById("app"), $modal = document.getElementById("modal");
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "x"; }
+  var eur = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+  var dec = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 4 });
+  function fmtEur(n) { return eur.format(n); }
+  function fmtPct(n) { return (n > 0 ? "+" : "") + new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + " %"; }
+  function fmtSigned(n) { return (n > 0 ? "+" : "") + eur.format(n); }
+  function fmtDate(iso) { var p = String(iso).split("-"); return p.length === 3 ? p[2] + "." + p[1] + "." + p[0] : iso; }
+  function today() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function cls(n) { return n > 0.004 ? "gain" : n < -0.004 ? "loss" : "flat"; }
+  function num(s) { s = String(s).trim().replace(/\s|€/g, ""); if (!s) return NaN; if (s.indexOf(",") > -1) s = s.replace(/\./g, "").replace(",", "."); return parseFloat(s); }
+
+  // ---------- Berechnung ----------
+  function compute(trades, prices) {
+    var sorted = trades.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id < b.id ? -1 : 1); });
+    var map = {}, order = [], steps = [], totalCost = 0, realized = 0;
+    sorted.forEach(function (t) {
+      var k = slug(t.name), h = map[k];
+      if (!h) { h = map[k] = { key: k, name: t.name, qty: 0, cost: 0, lastPrice: t.price, lastDate: t.date }; order.push(k); }
+      h.lastPrice = t.price; h.lastDate = t.date; h.name = t.name;
+      if (t.type === "sell") {
+        var q = Math.min(t.qty, h.qty), avg = h.qty > 0 ? h.cost / h.qty : 0;
+        realized += q * t.price - (t.fee || 0) - avg * q; h.cost -= avg * q; h.qty -= q; totalCost -= avg * q;
+      } else { var c = t.qty * t.price + (t.fee || 0); h.qty += t.qty; h.cost += c; totalCost += c; }
+      steps.push({ date: t.date, cost: totalCost });
+    });
+    var holdings = [], value = 0, cost = 0, anyEst = false;
+    order.forEach(function (k) {
+      var h = map[k]; if (h.qty < 1e-9) return;
+      var p = prices[k], est = !p;
+      h.cur = p ? p.price : h.lastPrice; h.curDate = p ? p.date : h.lastDate; h.est = est; if (est) anyEst = true;
+      h.value = h.qty * h.cur; h.avg = h.cost / h.qty; h.gl = h.value - h.cost; h.glPct = h.cost > 0 ? h.gl / h.cost * 100 : 0;
+      value += h.value; cost += h.cost; holdings.push(h);
+    });
+    holdings.sort(function (a, b) { return b.value - a.value; });
+    holdings.forEach(function (h) { h.share = value > 0 ? h.value / value * 100 : 0; });
+    return { sorted: sorted, holdings: holdings, value: value, cost: cost, gl: value - cost, glPct: cost > 0 ? (value - cost) / cost * 100 : 0, realized: realized, steps: steps, anyEst: anyEst, names: order.map(function (k) { return map[k].name; }) };
+  }
+
+  // ---------- Darstellung ----------
+  function chartSvg(c) {
+    if (!c.steps.length) return "";
+    var W = 340, H = 150, L = 8, R = 8, T = 14, B = 22;
+    var t0 = new Date(c.steps[0].date).getTime(), t1 = Date.now();
+    if (t1 - t0 < 864e5 * 30) t1 = t0 + 864e5 * 30;
+    var maxY = Math.max(c.value, c.cost, 1, Math.max.apply(null, c.steps.map(function (s) { return s.cost; }))) * 1.12;
+    function X(t) { return L + (t - t0) / (t1 - t0) * (W - L - R); }
+    function Y(v) { return T + (1 - v / maxY) * (H - T - B); }
+    var d = "M" + X(t0).toFixed(1) + "," + Y(0).toFixed(1), prev = 0;
+    c.steps.forEach(function (s) { var x = X(new Date(s.date).getTime()).toFixed(1); d += " L" + x + "," + Y(prev).toFixed(1) + " L" + x + "," + Y(s.cost).toFixed(1); prev = s.cost; });
+    var xn = X(Date.now()).toFixed(1);
+    d += " L" + xn + "," + Y(prev).toFixed(1) + " L" + xn + "," + Y(0).toFixed(1) + " Z";
+    var lastY = Y(prev).toFixed(1), valY = Y(c.value).toFixed(1);
+    var mid = maxY / 1.12 / 2;
+    return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Eingezahlt und aktueller Wert">' +
+      '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(0) + '" y2="' + Y(0) + '"/>' +
+      '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(mid).toFixed(1) + '" y2="' + Y(mid).toFixed(1) + '"/>' +
+      '<text x="' + L + '" y="' + (Y(mid) - 3).toFixed(1) + '">' + esc(fmtEur(mid).replace(/,\d\d/, "")) + '</text>' +
+      '<path class="cost" d="' + d + '"/>' +
+      '<path class="valline" d="M' + X(new Date(c.steps[c.steps.length - 1].date).getTime()).toFixed(1) + "," + lastY + " L" + xn + "," + valY + '"/>' +
+      '<circle class="dot" cx="' + xn + '" cy="' + valY + '" r="4.5"/>' +
+      '<text x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(c.steps[0].date)) + '</text>' +
+      '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">heute</text></svg>' +
+      '<div class="legend"><span><i style="background:var(--track);border:1px solid var(--muted)"></i>Eingesetzt</span><span><i style="background:var(--accent)"></i>Wert heute</span></div>';
+  }
+
+  function glChip(gl, pct) { var k = cls(gl); return '<span class="chip ' + k + '">' + fmtSigned(gl) + " · " + fmtPct(pct) + "</span>"; }
+
+  function renderHome(c, demo) {
+    var h = '<div class="card hero"><div class="label">Depotwert</div><div class="value num">' + fmtEur(c.value) + "</div>" +
+      '<div class="row">' + glChip(c.gl, c.glPct) + '<span class="sub" style="color:var(--muted);font-size:12.5px">seit Kauf</span></div>' +
+      '<div class="kv"><div><span class="label">Eingesetzt</span><b class="num">' + fmtEur(c.cost) + "</b></div>" +
+      '<div><span class="label">Positionen</span><b class="num">' + c.holdings.length + "</b></div>" +
+      (Math.abs(c.realized) > 0.004 ? '<div><span class="label">Realisiert</span><b class="num gl ' + cls(c.realized) + '">' + fmtSigned(c.realized) + "</b></div>" : "") + "</div></div>";
+    if (demo) h += '<div class="banner">Beispielansicht mit erfundenen Zahlen. Mit dem ersten echten Kauf verschwindet sie.</div>';
+    else if (c.anyEst) h += '<div class="banner">Für Positionen mit „letzter Kaufpreis" fehlt ein aktueller Kurs. Trag ihn im Reiter Kurse ein.</div>';
+    h += '<div class="card"><div class="section-head"><h2>Verlauf</h2></div>' + chartSvg(c) + "</div>";
+    h += '<div class="card"><div class="section-head"><h2>Positionen</h2></div>';
+    c.holdings.forEach(function (p) {
+      h += '<div class="pos"><div class="l1"><span class="name">' + esc(p.name) + '</span><span class="num">' + fmtEur(p.value) + "</span></div>" +
+        '<div class="l2"><span class="sub num">' + dec.format(p.qty) + " Stk. × " + fmtEur(p.cur) + (p.est ? ' <span class="est">(letzter Kaufpreis)</span>' : ' <span class="est">(' + esc(fmtDate(p.curDate)) + ")</span>") + "</span>" + glChip(p.gl, p.glPct) + "</div>" +
+        '<div class="l2"><span class="sub num">Ø Einstand ' + fmtEur(p.avg) + '</span><span class="sub num">' + p.share.toFixed(1).replace(".", ",") + ' % vom Depot</span></div>' +
+        '<div class="bar"><i style="width:' + p.share.toFixed(1) + '%"></i></div></div>';
+    });
+    return h + "</div>";
+  }
+
+  function renderTrades(c) {
+    var h = '<div class="card"><div class="section-head"><h2>Alle Transaktionen</h2><span class="sub" style="color:var(--muted);font-size:12px">' + state.trades.length + "</span></div>";
+    if (!state.trades.length) h += '<div class="empty">Noch nichts erfasst. Tipp unten auf „+ Kauf erfassen".</div>';
+    c.sorted.slice().reverse().forEach(function (t) {
+      h += '<div class="trade"><div class="t"><span class="tag ' + t.type + '">' + (t.type === "sell" ? "VERKAUF" : "KAUF") + "</span><b>" + esc(t.name) + '</b><div class="sub num" style="color:var(--muted);font-size:12.5px">' +
+        esc(fmtDate(t.date)) + " · " + dec.format(t.qty) + " × " + fmtEur(t.price) + (t.fee ? " + " + fmtEur(t.fee) + " Gebühr" : "") + "</div></div>" +
+        '<div style="display:flex;align-items:center;gap:2px"><span class="num">' + fmtEur(t.qty * t.price) + '</span><button class="x" type="button" data-action="del" data-id="' + esc(t.id) + '" aria-label="Löschen">✕</button></div></div>';
+    });
+    h += "</div>";
+    h += '<div class="card"><details><summary>Mehrere Käufe auf einmal einfügen</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">' +
+      '<div class="sub" style="color:var(--muted);font-size:13px">Eine Zeile pro Kauf, getrennt mit Semikolon: Datum; Name; Stück; Preis. Beispiel:<br><span class="num">05.02.2024; MSCI World ETF; 12; 78,40</span></div>' +
+      '<textarea id="bulk" placeholder="05.02.2024; MSCI World ETF; 12; 78,40"></textarea><div class="err" id="bulkErr"></div>' +
+      '<button class="btn" type="button" data-action="bulk">Einfügen</button></div></details></div>';
+    return h;
+  }
+
+  function renderPrices(c) {
+    var h = '<div class="card"><div class="section-head"><h2>Aktuelle Kurse</h2></div>' +
+      '<div class="sub" style="color:var(--muted);font-size:13px;margin-bottom:6px">Die App kann keine Börsenkurse selbst abrufen. Trag hier den Kurs aus deiner Broker-App ein. Er gilt dann für Depotwert und Gewinn.</div>';
+    if (!c.holdings.length) h += '<div class="empty">Sobald du einen Kauf erfasst hast, erscheint hier die Position.</div>';
+    c.holdings.forEach(function (p) {
+      h += '<div class="priceRow"><div style="min-width:0"><div style="font-weight:600;overflow-wrap:anywhere">' + esc(p.name) + '</div><div class="sub num" style="color:var(--muted);font-size:12px">' +
+        (p.est ? "noch kein Kurs eingetragen" : "Stand " + esc(fmtDate(p.curDate))) + '</div></div>' +
+        '<div class="field"><input class="num" inputmode="decimal" data-price="' + esc(p.key) + '" id="pr-' + esc(p.key) + '" aria-label="Kurs ' + esc(p.name) + '" value="' + esc(String(p.cur).replace(".", ",")) + '"></div></div>';
+    });
+    h += '<div class="err" id="prErr"></div>' + (c.holdings.length ? '<button class="btn" type="button" data-action="save-prices" style="width:100%;margin-top:6px">Kurse speichern</button>' : "") + "</div>";
+    return h;
+  }
+
+  function render() {
+    var demo = !state.trades.length && state.loaded;
+    var c = compute(demo ? DEMO : state.trades, demo ? DEMO_PRICES : state.prices);
+    var h = '<div class="topbar"><h1>ETF Depot</h1><span>' + (state.backend === "db" ? "gespeichert, privat" : state.backend === "local" ? "nur in diesem Browser" : "lädt …") + "</span></div>";
+    if (state.slow && !state.loaded) h += '<div class="banner warn">Daten sind noch nicht erreichbar. Das Depot lädt, sobald die Verbindung steht.</div>';
+    if (state.msg) h += '<div class="banner warn">' + esc(state.msg) + "</div>";
+    if (state.tab === "home") h += renderHome(c, demo);
+    else if (state.tab === "trades") h += renderTrades(demo ? compute([], {}) : c);
+    else h += renderPrices(demo ? compute([], {}) : c);
+    var keep = {}, act = document.activeElement;
+    $app.innerHTML = h;
+    Array.prototype.forEach.call(document.querySelectorAll("#nav button"), function (b) { b.setAttribute("aria-current", String(b.dataset.tab === state.tab)); });
+    document.getElementById("fab").hidden = !!state.sheet;
+    state.names = c.names;
+  }
+
+  // ---------- Erfassen ----------
+  function openSheet() {
+    var names = (state.names || []).filter(function (n) { return !/\(Beispiel\)/.test(n); });
+    $modal.innerHTML = '<div class="overlay" id="ov"><form class="sheet" id="addForm" novalidate>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center"><h2 style="font-size:18px">Transaktion erfassen</h2><button class="x" type="button" data-action="close" aria-label="Schließen">✕</button></div>' +
+      '<div class="seg" role="group" aria-label="Art"><button type="button" data-kind="buy" aria-pressed="true">Kauf</button><button type="button" data-kind="sell" aria-pressed="false">Verkauf</button></div>' +
+      '<div class="field"><label for="f-name">ETF (Name oder WKN/ISIN)</label><input id="f-name" list="names" autocomplete="off" placeholder="z. B. iShares Core MSCI World"><datalist id="names">' + names.map(function (n) { return '<option value="' + esc(n) + '">'; }).join("") + "</datalist></div>" +
+      '<div class="grid2"><div class="field"><label for="f-date">Datum</label><input id="f-date" type="date" value="' + today() + '"></div>' +
+      '<div class="field"><label for="f-qty">Stückzahl</label><input id="f-qty" class="num" inputmode="decimal" placeholder="10"></div></div>' +
+      '<div class="grid2"><div class="field"><label for="f-price">Preis pro Stück (€)</label><input id="f-price" class="num" inputmode="decimal" placeholder="85,20"></div>' +
+      '<div class="field"><label for="f-fee">Gebühr (€, optional)</label><input id="f-fee" class="num" inputmode="decimal" placeholder="0"></div></div>' +
+      '<div class="err" id="formErr"></div><button class="btn" type="submit">Speichern</button></form></div>';
+    state.sheet = { kind: "buy" }; document.getElementById("fab").hidden = true;
+    setTimeout(function () { var n = document.getElementById("f-name"); if (n) n.focus(); }, 50);
+  }
+  function closeSheet() { $modal.innerHTML = ""; state.sheet = null; document.getElementById("fab").hidden = false; }
+
+  function submitForm() {
+    var name = document.getElementById("f-name").value.trim(), date = document.getElementById("f-date").value;
+    var qty = num(document.getElementById("f-qty").value), price = num(document.getElementById("f-price").value);
+    var feeRaw = document.getElementById("f-fee").value, fee = feeRaw.trim() ? num(feeRaw) : 0, err = document.getElementById("formErr");
+    if (!name) return (err.textContent = "Bitte den ETF benennen.");
+    if (!date) return (err.textContent = "Bitte ein Datum wählen.");
+    if (!(qty > 0)) return (err.textContent = "Die Stückzahl muss größer als 0 sein.");
+    if (!(price > 0)) return (err.textContent = "Der Preis muss größer als 0 sein.");
+    if (isNaN(fee) || fee < 0) return (err.textContent = "Die Gebühr ist keine gültige Zahl.");
+    var t = { id: "t_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type: state.sheet.kind, name: name, date: date, qty: qty, price: price, fee: fee };
+    closeSheet(); store.addTrade(t);
+  }
+
+  function bulkImport() {
+    var ta = document.getElementById("bulk"), err = document.getElementById("bulkErr"), out = [], bad = [];
+    ta.value.split(/\n/).forEach(function (line, i) {
+      if (!line.trim()) return;
+      var p = line.split(";").map(function (s) { return s.trim(); });
+      var m = p[0].match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/), iso = m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : (/^\d{4}-\d{2}-\d{2}$/.test(p[0]) ? p[0] : "");
+      var q = num(p[2]), pr = num(p[3]);
+      if (!iso || !p[1] || !(q > 0) || !(pr > 0)) { bad.push(i + 1); return; }
+      out.push({ id: "t_" + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 5), type: "buy", name: p[1], date: iso, qty: q, price: pr, fee: 0 });
+    });
+    if (bad.length) { err.textContent = "Zeile " + bad.join(", ") + " konnte ich nicht lesen. Format: Datum; Name; Stück; Preis."; return; }
+    if (!out.length) { err.textContent = "Nichts zum Einfügen gefunden."; return; }
+    err.textContent = ""; out.forEach(function (t) { store.addTrade(t); }); ta.value = "";
+  }
+
+  function savePrices() {
+    var inputs = document.querySelectorAll("[data-price]"), upd = {}, err = document.getElementById("prErr");
+    for (var i = 0; i < inputs.length; i++) {
+      var v = num(inputs[i].value); if (!(v > 0)) { err.textContent = "Ungültiger Kurs bei einer Position."; return; }
+      var k = inputs[i].dataset.price, old = state.prices[k];
+      if (!old || Math.abs(old.price - v) > 1e-9) upd[k] = { price: v, date: today() };
+    }
+    if (!Object.keys(upd).length) { err.textContent = "Keine Änderung."; return; }
+    err.textContent = ""; store.savePrices(upd);
+  }
+
+  // ---------- Speicher: db, sonst localStorage ----------
+  function localStore() {
+    var KEY = "etf-depot-v1";
+    function read() { try { var j = JSON.parse(localStorage.getItem(KEY) || "{}"); return { trades: j.trades || [], prices: j.prices || {} }; } catch (e) { return { trades: [], prices: {} }; } }
+    function write() { try { localStorage.setItem(KEY, JSON.stringify({ trades: state.trades, prices: state.prices })); } catch (e) { state.msg = "Speichern im Browser ist blockiert. Die Daten gehen beim Schließen verloren."; } }
+    var d = read(); state.trades = d.trades; state.prices = d.prices; state.loaded = true; state.backend = "local";
+    return {
+      addTrade: function (t) { state.trades = state.trades.concat([t]); write(); render(); },
+      delTrade: function (id) { state.trades = state.trades.filter(function (t) { return t.id !== id; }); write(); render(); },
+      savePrices: function (u) { Object.keys(u).forEach(function (k) { state.prices[k] = u[k]; }); write(); render(); }
+    };
+  }
+  function dbStore(db, uid) {
+    var col = db.collection("data/users/" + uid), timer = setTimeout(function () { if (!state.loaded) { state.slow = true; render(); } }, 10000);
+    col.onSnapshot(function (snap) {
+      if (!snap.metadata.fromCache || snap.docs.length) { state.loaded = true; clearTimeout(timer); state.slow = false; }
+      var tr = [], pr = {};
+      snap.docs.forEach(function (d) { var v = d.data() || {}; if (d.id === "prices") pr = v.map || {}; else if (d.id.indexOf("t_") === 0) tr.push(v); });
+      state.trades = tr; state.prices = pr; state.backend = "db"; render();
+    }, function (e) { clearTimeout(timer); state.loaded = true; state.msg = "Der Speicher ist gerade nicht erreichbar (" + (e && e.code || "Fehler") + ")."; render(); });
+    function fail(e) { state.msg = e && e.code === "invalid_argument" ? "Du hast hier keine Schreibrechte. Öffne die Seite mit dem Konto, dem sie gehört." : "Speichern hat nicht geklappt. Bitte noch einmal versuchen."; render(); }
+    return {
+      addTrade: function (t) { col.doc(t.id).set(t).catch(fail); },
+      delTrade: function (id) { col.doc(id).delete().catch(fail); },
+      savePrices: function (u) { var m = Object.assign({}, state.prices, u); col.doc("prices").set({ map: m }).catch(fail); }
+    };
+  }
+
+  // ---------- Ereignisse ----------
+  document.addEventListener("click", function (e) {
+    var tab = e.target.closest("[data-tab]"); if (tab) { state.tab = tab.dataset.tab; render(); window.scrollTo(0, 0); return; }
+    var kind = e.target.closest("[data-kind]");
+    if (kind) { state.sheet.kind = kind.dataset.kind; Array.prototype.forEach.call(document.querySelectorAll("[data-kind]"), function (b) { b.setAttribute("aria-pressed", String(b === kind)); }); return; }
+    var a = e.target.closest("[data-action]"); if (!a) { if (e.target.id === "ov") closeSheet(); return; }
+    var act = a.dataset.action;
+    if (act === "open-add") openSheet();
+    else if (act === "close") closeSheet();
+    else if (act === "del") { if (a.dataset.armed) store.delTrade(a.dataset.id); else { a.dataset.armed = "1"; a.textContent = "Löschen?"; a.style.width = "auto"; a.style.color = "var(--loss)"; setTimeout(function () { if (a.isConnected) { delete a.dataset.armed; a.textContent = "✕"; a.style.width = ""; a.style.color = ""; } }, 3000); } }
+    else if (act === "bulk") bulkImport();
+    else if (act === "save-prices") savePrices();
+  });
+  document.addEventListener("submit", function (e) { if (e.target.id === "addForm") { e.preventDefault(); submitForm(); } });
+
+  // ---------- Start ----------
+  store = null; render();
+  (async function () {
+    var db = null, uid = null;
+    try { db = await (window.claude && window.claude.use("db")); var u = await (window.claude && window.claude.use("user")); uid = u && (await u.id()); } catch (e) { db = null; }
+    store = db && uid ? dbStore(db, uid) : localStore();
+    render();
+  })();
+  store = { addTrade: function () {}, delTrade: function () {}, savePrices: function () {} };
+})();
+</script>

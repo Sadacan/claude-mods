@@ -90,7 +90,7 @@ textarea { min-height: 110px; font-family: var(--mono); font-size: 13px; }
 .fab { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 6; border-radius: 999px; padding: 13px 20px; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
 .overlay { position: fixed; inset: 0; background: rgba(5,10,20,.55); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
 .sheet { background: var(--surface); width: 100%; max-width: 560px; border-radius: 18px 18px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px)); max-height: 92%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-.seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--track); border-radius: 10px; padding: 3px; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--track); border-radius: 10px; padding: 3px; }
 .seg button { border: 0; background: none; border-radius: 8px; padding: 9px; font-weight: 600; color: var(--muted); min-height: 40px; }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); }
 .empty { color: var(--muted); text-align: center; padding: 18px 8px; }
@@ -119,7 +119,8 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   ];
   var DEMO_PRICES = { "msci-world-etf-beispiel": { price: 92.1, date: "2026-11-20" }, "s-p-500-etf-beispiel": { price: 61.3, date: "2026-11-20" }, "emerging-markets-etf-beispiel": { price: 29.8, date: "2026-11-20" } };
 
-  var state = { trades: [], prices: {}, tab: "home", loaded: false, slow: false, backend: "none", sheet: null, msg: "" };
+  var DEMO_PLANS = [{ id: "s_d", name: "Welt-Sparplan (Beispiel)", monthly: 200, start: "2025-01-15", end: "", value: 5100, valueDate: "2026-11-20" }];
+  var state = { trades: [], plans: [], prices: {}, tab: "home", loaded: false, slow: false, backend: "none", sheet: null, msg: "" };
   var store = null; // { addTrade, delTrade, savePrices }
   var $app = document.getElementById("app"), $modal = document.getElementById("modal");
 
@@ -136,19 +137,32 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   function num(s) { s = String(s).trim().replace(/\s|€/g, ""); if (!s) return NaN; if (s.indexOf(",") > -1) s = s.replace(/\./g, "").replace(",", "."); return parseFloat(s); }
 
   // ---------- Berechnung ----------
-  function compute(trades, prices) {
+  function planDates(p) {
+    var out = [], t = today(), sp = String(p.start).split("-"), y = +sp[0], m = +sp[1] - 1, d = +sp[2];
+    for (var i = 0; i < 600; i++) {
+      var yy = y + Math.floor((m + i) / 12), mm = (m + i) % 12, dim = new Date(yy, mm + 1, 0).getDate();
+      var iso = yy + "-" + String(mm + 1).padStart(2, "0") + "-" + String(Math.min(d, dim)).padStart(2, "0");
+      if (iso > t || (p.end && iso > p.end)) break; out.push(iso);
+    }
+    return out;
+  }
+  function compute(trades, prices, plans) {
+    plans = plans || [];
     var sorted = trades.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id < b.id ? -1 : 1); });
-    var map = {}, order = [], steps = [], totalCost = 0, realized = 0;
+    var map = {}, order = [], events = [], totalCost = 0, realized = 0;
     sorted.forEach(function (t) {
-      var k = slug(t.name), h = map[k];
+      var k = slug(t.name), h = map[k], before = totalCost;
       if (!h) { h = map[k] = { key: k, name: t.name, qty: 0, cost: 0, lastPrice: t.price, lastDate: t.date }; order.push(k); }
       h.lastPrice = t.price; h.lastDate = t.date; h.name = t.name;
       if (t.type === "sell") {
         var q = Math.min(t.qty, h.qty), avg = h.qty > 0 ? h.cost / h.qty : 0;
         realized += q * t.price - (t.fee || 0) - avg * q; h.cost -= avg * q; h.qty -= q; totalCost -= avg * q;
       } else { var c = t.qty * t.price + (t.fee || 0); h.qty += t.qty; h.cost += c; totalCost += c; }
-      steps.push({ date: t.date, cost: totalCost });
+      events.push({ date: t.date, d: totalCost - before });
     });
+    var planRows = plans.map(function (p) { var ex = planDates(p); ex.forEach(function (dt) { events.push({ date: dt, d: p.monthly }); }); return { p: p, n: ex.length }; });
+    events.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    var steps = [], run = 0; events.forEach(function (e) { run += e.d; steps.push({ date: e.date, cost: run }); });
     var holdings = [], value = 0, cost = 0, anyEst = false;
     order.forEach(function (k) {
       var h = map[k]; if (h.qty < 1e-9) return;
@@ -157,9 +171,14 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
       h.value = h.qty * h.cur; h.avg = h.cost / h.qty; h.gl = h.value - h.cost; h.glPct = h.cost > 0 ? h.gl / h.cost * 100 : 0;
       value += h.value; cost += h.cost; holdings.push(h);
     });
+    planRows.forEach(function (r) {
+      if (!r.n) return; var p = r.p, inv = r.n * p.monthly, has = p.value > 0, v = has ? p.value : inv;
+      holdings.push({ key: p.id, name: p.name, plan: true, monthly: p.monthly, n: r.n, cost: inv, value: v, est: !has, cur: v, curDate: p.valueDate, gl: v - inv, glPct: inv > 0 ? (v - inv) / inv * 100 : 0 });
+      value += v; cost += inv; if (!has) anyEst = true;
+    });
     holdings.sort(function (a, b) { return b.value - a.value; });
     holdings.forEach(function (h) { h.share = value > 0 ? h.value / value * 100 : 0; });
-    return { sorted: sorted, holdings: holdings, value: value, cost: cost, gl: value - cost, glPct: cost > 0 ? (value - cost) / cost * 100 : 0, realized: realized, steps: steps, anyEst: anyEst, names: order.map(function (k) { return map[k].name; }) };
+    return { sorted: sorted, holdings: holdings, value: value, cost: cost, gl: value - cost, glPct: cost > 0 ? (value - cost) / cost * 100 : 0, realized: realized, steps: steps, anyEst: anyEst, planRows: planRows, names: order.map(function (k) { return map[k].name; }) };
   }
 
   // ---------- Darstellung ----------
@@ -197,21 +216,34 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
       '<div class="kv"><div><span class="label">Eingesetzt</span><b class="num">' + fmtEur(c.cost) + "</b></div>" +
       '<div><span class="label">Positionen</span><b class="num">' + c.holdings.length + "</b></div>" +
       (Math.abs(c.realized) > 0.004 ? '<div><span class="label">Realisiert</span><b class="num gl ' + cls(c.realized) + '">' + fmtSigned(c.realized) + "</b></div>" : "") + "</div></div>";
-    if (demo) h += '<div class="banner">Beispielansicht mit erfundenen Zahlen. Mit dem ersten echten Kauf verschwindet sie.</div>';
-    else if (c.anyEst) h += '<div class="banner">Für Positionen mit „letzter Kaufpreis" fehlt ein aktueller Kurs. Trag ihn im Reiter Kurse ein.</div>';
+    if (demo) h += '<div class="banner">Beispielansicht mit erfundenen Zahlen. Mit dem ersten echten Eintrag verschwindet sie.</div>';
+    else if (c.anyEst) h += '<div class="banner">Für manche Positionen fehlt ein aktueller Kurs oder Wert, dort rechnet die App mit dem Einsatz. Trag ihn im Reiter Kurse ein.</div>';
     h += '<div class="card"><div class="section-head"><h2>Verlauf</h2></div>' + chartSvg(c) + "</div>";
     h += '<div class="card"><div class="section-head"><h2>Positionen</h2></div>';
     c.holdings.forEach(function (p) {
+      var l2 = p.plan
+        ? '<span class="sub num">Sparplan · ' + fmtEur(p.monthly) + ' monatlich · ' + p.n + ' Raten</span>'
+        : '<span class="sub num">' + dec.format(p.qty) + " Stk. × " + fmtEur(p.cur) + (p.est ? ' <span class="est">(letzter Kaufpreis)</span>' : ' <span class="est">(' + esc(fmtDate(p.curDate)) + ")</span>") + "</span>";
+      var l3 = p.plan
+        ? '<span class="sub num">Eingezahlt ' + fmtEur(p.cost) + (p.est ? ' <span class="est">(Wert nicht eingetragen)</span>' : ' <span class="est">(Wert ' + esc(fmtDate(p.curDate)) + ")</span>") + "</span>"
+        : '<span class="sub num">Ø Einstand ' + fmtEur(p.avg) + "</span>";
       h += '<div class="pos"><div class="l1"><span class="name">' + esc(p.name) + '</span><span class="num">' + fmtEur(p.value) + "</span></div>" +
-        '<div class="l2"><span class="sub num">' + dec.format(p.qty) + " Stk. × " + fmtEur(p.cur) + (p.est ? ' <span class="est">(letzter Kaufpreis)</span>' : ' <span class="est">(' + esc(fmtDate(p.curDate)) + ")</span>") + "</span>" + glChip(p.gl, p.glPct) + "</div>" +
-        '<div class="l2"><span class="sub num">Ø Einstand ' + fmtEur(p.avg) + '</span><span class="sub num">' + p.share.toFixed(1).replace(".", ",") + ' % vom Depot</span></div>' +
+        '<div class="l2">' + l2 + glChip(p.gl, p.glPct) + "</div>" +
+        '<div class="l2">' + l3 + '<span class="sub num">' + p.share.toFixed(1).replace(".", ",") + ' % vom Depot</span></div>' +
         '<div class="bar"><i style="width:' + p.share.toFixed(1) + '%"></i></div></div>';
     });
     return h + "</div>";
   }
 
   function renderTrades(c) {
-    var h = '<div class="card"><div class="section-head"><h2>Alle Transaktionen</h2><span class="sub" style="color:var(--muted);font-size:12px">' + state.trades.length + "</span></div>";
+    var h = '<div class="card"><div class="section-head"><h2>Sparpläne</h2></div>';
+    if (!c.planRows.length) h += '<div class="empty">Kein Sparplan erfasst. Wähle beim Erfassen „Sparplan".</div>';
+    c.planRows.forEach(function (r) {
+      var p = r.p;
+      h += '<div class="trade"><div class="t"><span class="tag buy">SPARPLAN</span><b>' + esc(p.name) + '</b><div class="sub num" style="color:var(--muted);font-size:12.5px">' + fmtEur(p.monthly) + " monatlich · seit " + esc(fmtDate(p.start)) + (p.end ? " bis " + esc(fmtDate(p.end)) : "") + " · " + r.n + " Raten = " + fmtEur(r.n * p.monthly) + "</div></div>" +
+        '<button class="x" type="button" data-action="del-plan" data-id="' + esc(p.id) + '" aria-label="Sparplan löschen">✕</button></div>';
+    });
+    h += '</div><div class="card"><div class="section-head"><h2>Alle Transaktionen</h2><span class="sub" style="color:var(--muted);font-size:12px">' + state.trades.length + "</span></div>";
     if (!state.trades.length) h += '<div class="empty">Noch nichts erfasst. Tipp unten auf „+ Kauf erfassen".</div>';
     c.sorted.slice().reverse().forEach(function (t) {
       h += '<div class="trade"><div class="t"><span class="tag ' + t.type + '">' + (t.type === "sell" ? "VERKAUF" : "KAUF") + "</span><b>" + esc(t.name) + '</b><div class="sub num" style="color:var(--muted);font-size:12.5px">' +
@@ -228,20 +260,23 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
 
   function renderPrices(c) {
     var h = '<div class="card"><div class="section-head"><h2>Aktuelle Kurse</h2></div>' +
-      '<div class="sub" style="color:var(--muted);font-size:13px;margin-bottom:6px">Die App kann keine Börsenkurse selbst abrufen. Trag hier den Kurs aus deiner Broker-App ein. Er gilt dann für Depotwert und Gewinn.</div>';
+      '<div class="sub" style="color:var(--muted);font-size:13px;margin-bottom:6px">Die App kann keine Börsenkurse selbst abrufen. Trag hier den Kurs aus deiner Broker-App ein, beim Sparplan den Gesamtwert. Das fließt in Depotwert und Gewinn ein.</div>';
     if (!c.holdings.length) h += '<div class="empty">Sobald du einen Kauf erfasst hast, erscheint hier die Position.</div>';
     c.holdings.forEach(function (p) {
+      var inp = p.plan
+        ? '<input class="num" inputmode="decimal" data-plan="' + esc(p.key) + '" id="pr-' + esc(p.key) + '" aria-label="Aktueller Wert ' + esc(p.name) + '" placeholder="Wert in €" value="' + (p.est ? "" : esc(String(p.value).replace(".", ","))) + '">'
+        : '<input class="num" inputmode="decimal" data-price="' + esc(p.key) + '" id="pr-' + esc(p.key) + '" aria-label="Kurs ' + esc(p.name) + '" value="' + esc(String(p.cur).replace(".", ",")) + '">';
       h += '<div class="priceRow"><div style="min-width:0"><div style="font-weight:600;overflow-wrap:anywhere">' + esc(p.name) + '</div><div class="sub num" style="color:var(--muted);font-size:12px">' +
-        (p.est ? "noch kein Kurs eingetragen" : "Stand " + esc(fmtDate(p.curDate))) + '</div></div>' +
-        '<div class="field"><input class="num" inputmode="decimal" data-price="' + esc(p.key) + '" id="pr-' + esc(p.key) + '" aria-label="Kurs ' + esc(p.name) + '" value="' + esc(String(p.cur).replace(".", ",")) + '"></div></div>';
+        (p.plan ? "Gesamtwert aus deiner Sparplan-App" + (p.est ? ", noch nicht eingetragen" : ", Stand " + esc(fmtDate(p.curDate))) : p.est ? "noch kein Kurs eingetragen" : "Kurs je Stück, Stand " + esc(fmtDate(p.curDate))) + '</div></div>' +
+        '<div class="field">' + inp + "</div></div>";
     });
     h += '<div class="err" id="prErr"></div>' + (c.holdings.length ? '<button class="btn" type="button" data-action="save-prices" style="width:100%;margin-top:6px">Kurse speichern</button>' : "") + "</div>";
     return h;
   }
 
   function render() {
-    var demo = !state.trades.length && state.loaded;
-    var c = compute(demo ? DEMO : state.trades, demo ? DEMO_PRICES : state.prices);
+    var demo = !state.trades.length && !state.plans.length && state.loaded;
+    var c = compute(demo ? DEMO : state.trades, demo ? DEMO_PRICES : state.prices, demo ? DEMO_PLANS : state.plans);
     var h = '<div class="topbar"><h1>ETF Depot</h1><span>' + (state.backend === "db" ? "gespeichert, privat" : state.backend === "local" ? "nur in diesem Browser" : "lädt …") + "</span></div>";
     if (state.slow && !state.loaded) h += '<div class="banner warn">Daten sind noch nicht erreichbar. Das Depot lädt, sobald die Verbindung steht.</div>';
     if (state.msg) h += '<div class="banner warn">' + esc(state.msg) + "</div>";
@@ -260,12 +295,15 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
     var names = (state.names || []).filter(function (n) { return !/\(Beispiel\)/.test(n); });
     $modal.innerHTML = '<div class="overlay" id="ov"><form class="sheet" id="addForm" novalidate>' +
       '<div style="display:flex;justify-content:space-between;align-items:center"><h2 style="font-size:18px">Transaktion erfassen</h2><button class="x" type="button" data-action="close" aria-label="Schließen">✕</button></div>' +
-      '<div class="seg" role="group" aria-label="Art"><button type="button" data-kind="buy" aria-pressed="true">Kauf</button><button type="button" data-kind="sell" aria-pressed="false">Verkauf</button></div>' +
+      '<div class="seg" role="group" aria-label="Art"><button type="button" data-kind="buy" aria-pressed="true">Kauf</button><button type="button" data-kind="sell" aria-pressed="false">Verkauf</button><button type="button" data-kind="plan" aria-pressed="false">Sparplan</button></div>' +
       '<div class="field"><label for="f-name">ETF (Name oder WKN/ISIN)</label><input id="f-name" list="names" autocomplete="off" placeholder="z. B. iShares Core MSCI World"><datalist id="names">' + names.map(function (n) { return '<option value="' + esc(n) + '">'; }).join("") + "</datalist></div>" +
-      '<div class="grid2"><div class="field"><label for="f-date">Datum</label><input id="f-date" type="date" value="' + today() + '"></div>' +
+      '<div class="grid2 g-trade"><div class="field"><label for="f-date">Datum</label><input id="f-date" type="date" value="' + today() + '"></div>' +
       '<div class="field"><label for="f-qty">Stückzahl</label><input id="f-qty" class="num" inputmode="decimal" placeholder="10"></div></div>' +
-      '<div class="grid2"><div class="field"><label for="f-price">Preis pro Stück (€)</label><input id="f-price" class="num" inputmode="decimal" placeholder="85,20"></div>' +
+      '<div class="grid2 g-trade"><div class="field"><label for="f-price">Preis pro Stück (€)</label><input id="f-price" class="num" inputmode="decimal" placeholder="85,20"></div>' +
       '<div class="field"><label for="f-fee">Gebühr (€, optional)</label><input id="f-fee" class="num" inputmode="decimal" placeholder="0"></div></div>' +
+      '<div class="grid2 g-plan" hidden><div class="field"><label for="f-monthly">Rate pro Monat (€)</label><input id="f-monthly" class="num" inputmode="decimal" placeholder="200"></div>' +
+      '<div class="field"><label for="f-start">Erste Rate am</label><input id="f-start" type="date" value="' + today() + '"></div></div>' +
+      '<div class="field g-plan" hidden><label for="f-end">Letzte Rate am (leer = läuft weiter)</label><input id="f-end" type="date"></div>' +
       '<div class="err" id="formErr"></div><button class="btn" type="submit">Speichern</button></form></div>';
     state.sheet = { kind: "buy" }; document.getElementById("fab").hidden = true;
     setTimeout(function () { var n = document.getElementById("f-name"); if (n) n.focus(); }, 50);
@@ -273,6 +311,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   function closeSheet() { $modal.innerHTML = ""; state.sheet = null; document.getElementById("fab").hidden = false; }
 
   function submitForm() {
+    if (state.sheet.kind === "plan") return submitPlan();
     var name = document.getElementById("f-name").value.trim(), date = document.getElementById("f-date").value;
     var qty = num(document.getElementById("f-qty").value), price = num(document.getElementById("f-price").value);
     var feeRaw = document.getElementById("f-fee").value, fee = feeRaw.trim() ? num(feeRaw) : 0, err = document.getElementById("formErr");
@@ -283,6 +322,21 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
     if (isNaN(fee) || fee < 0) return (err.textContent = "Die Gebühr ist keine gültige Zahl.");
     var t = { id: "t_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type: state.sheet.kind, name: name, date: date, qty: qty, price: price, fee: fee };
     closeSheet(); store.addTrade(t);
+  }
+
+  function submitPlan() {
+    var name = document.getElementById("f-name").value.trim(), m = num(document.getElementById("f-monthly").value), st = document.getElementById("f-start").value, en = document.getElementById("f-end").value, err = document.getElementById("formErr");
+    if (!name) return (err.textContent = "Bitte den Sparplan benennen.");
+    if (!(m > 0)) return (err.textContent = "Die Monatsrate muss größer als 0 sein.");
+    if (!st) return (err.textContent = "Bitte das Datum der ersten Rate wählen.");
+    if (en && en < st) return (err.textContent = "Das Ende liegt vor dem Start.");
+    var p = { id: "s_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name, monthly: m, start: st, end: en || "", value: 0, valueDate: "" };
+    closeSheet(); store.savePlan(p);
+  }
+  function applyKind() {
+    var plan = state.sheet.kind === "plan";
+    Array.prototype.forEach.call(document.querySelectorAll(".g-trade"), function (e) { e.hidden = plan; });
+    Array.prototype.forEach.call(document.querySelectorAll(".g-plan"), function (e) { e.hidden = !plan; });
   }
 
   function bulkImport() {
@@ -301,25 +355,34 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   }
 
   function savePrices() {
-    var inputs = document.querySelectorAll("[data-price]"), upd = {}, err = document.getElementById("prErr");
-    for (var i = 0; i < inputs.length; i++) {
+    var inputs = document.querySelectorAll("[data-price]"), upd = {}, err = document.getElementById("prErr"), i;
+    for (i = 0; i < inputs.length; i++) {
       var v = num(inputs[i].value); if (!(v > 0)) { err.textContent = "Ungültiger Kurs bei einer Position."; return; }
       var k = inputs[i].dataset.price, old = state.prices[k];
       if (!old || Math.abs(old.price - v) > 1e-9) upd[k] = { price: v, date: today() };
     }
-    if (!Object.keys(upd).length) { err.textContent = "Keine Änderung."; return; }
-    err.textContent = ""; store.savePrices(upd);
+    var pl = [], pin = document.querySelectorAll("[data-plan]");
+    for (i = 0; i < pin.length; i++) {
+      if (!pin[i].value.trim()) continue;
+      var w = num(pin[i].value); if (!(w > 0)) { err.textContent = "Ungültiger Wert bei einem Sparplan."; return; }
+      var plan = state.plans.filter(function (x) { return x.id === pin[i].dataset.plan; })[0];
+      if (plan && Math.abs((plan.value || 0) - w) > 1e-9) pl.push(Object.assign({}, plan, { value: w, valueDate: today() }));
+    }
+    if (!Object.keys(upd).length && !pl.length) { err.textContent = "Keine Änderung."; return; }
+    err.textContent = ""; if (Object.keys(upd).length) store.savePrices(upd); pl.forEach(function (p) { store.savePlan(p); });
   }
 
   // ---------- Speicher: db, sonst localStorage ----------
   function localStore() {
     var KEY = "etf-depot-v1";
-    function read() { try { var j = JSON.parse(localStorage.getItem(KEY) || "{}"); return { trades: j.trades || [], prices: j.prices || {} }; } catch (e) { return { trades: [], prices: {} }; } }
-    function write() { try { localStorage.setItem(KEY, JSON.stringify({ trades: state.trades, prices: state.prices })); } catch (e) { state.msg = "Speichern im Browser ist blockiert. Die Daten gehen beim Schließen verloren."; } }
-    var d = read(); state.trades = d.trades; state.prices = d.prices; state.loaded = true; state.backend = "local";
+    function read() { try { var j = JSON.parse(localStorage.getItem(KEY) || "{}"); return { trades: j.trades || [], plans: j.plans || [], prices: j.prices || {} }; } catch (e) { return { trades: [], plans: [], prices: {} }; } }
+    function write() { try { localStorage.setItem(KEY, JSON.stringify({ trades: state.trades, plans: state.plans, prices: state.prices })); } catch (e) { state.msg = "Speichern im Browser ist blockiert. Die Daten gehen beim Schließen verloren."; } }
+    var d = read(); state.trades = d.trades; state.plans = d.plans; state.prices = d.prices; state.loaded = true; state.backend = "local";
     return {
       addTrade: function (t) { state.trades = state.trades.concat([t]); write(); render(); },
       delTrade: function (id) { state.trades = state.trades.filter(function (t) { return t.id !== id; }); write(); render(); },
+      savePlan: function (p) { state.plans = state.plans.filter(function (x) { return x.id !== p.id; }).concat([p]); write(); render(); },
+      delPlan: function (id) { state.plans = state.plans.filter(function (x) { return x.id !== id; }); write(); render(); },
       savePrices: function (u) { Object.keys(u).forEach(function (k) { state.prices[k] = u[k]; }); write(); render(); }
     };
   }
@@ -327,14 +390,16 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
     var col = db.collection("data/users/" + uid), timer = setTimeout(function () { if (!state.loaded) { state.slow = true; render(); } }, 10000);
     col.onSnapshot(function (snap) {
       if (!snap.metadata.fromCache || snap.docs.length) { state.loaded = true; clearTimeout(timer); state.slow = false; }
-      var tr = [], pr = {};
-      snap.docs.forEach(function (d) { var v = d.data() || {}; if (d.id === "prices") pr = v.map || {}; else if (d.id.indexOf("t_") === 0) tr.push(v); });
-      state.trades = tr; state.prices = pr; state.backend = "db"; render();
+      var tr = [], pl = [], pr = {};
+      snap.docs.forEach(function (d) { var v = d.data() || {}; if (d.id === "prices") pr = v.map || {}; else if (d.id.indexOf("t_") === 0) tr.push(v); else if (d.id.indexOf("s_") === 0) pl.push(v); });
+      state.trades = tr; state.plans = pl; state.prices = pr; state.backend = "db"; render();
     }, function (e) { clearTimeout(timer); state.loaded = true; state.msg = "Der Speicher ist gerade nicht erreichbar (" + (e && e.code || "Fehler") + ")."; render(); });
     function fail(e) { state.msg = e && e.code === "invalid_argument" ? "Du hast hier keine Schreibrechte. Öffne die Seite mit dem Konto, dem sie gehört." : "Speichern hat nicht geklappt. Bitte noch einmal versuchen."; render(); }
     return {
       addTrade: function (t) { col.doc(t.id).set(t).catch(fail); },
       delTrade: function (id) { col.doc(id).delete().catch(fail); },
+      savePlan: function (p) { col.doc(p.id).set(p).catch(fail); },
+      delPlan: function (id) { col.doc(id).delete().catch(fail); },
       savePrices: function (u) { var m = Object.assign({}, state.prices, u); col.doc("prices").set({ map: m }).catch(fail); }
     };
   }
@@ -343,12 +408,12 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   document.addEventListener("click", function (e) {
     var tab = e.target.closest("[data-tab]"); if (tab) { state.tab = tab.dataset.tab; render(); window.scrollTo(0, 0); return; }
     var kind = e.target.closest("[data-kind]");
-    if (kind) { state.sheet.kind = kind.dataset.kind; Array.prototype.forEach.call(document.querySelectorAll("[data-kind]"), function (b) { b.setAttribute("aria-pressed", String(b === kind)); }); return; }
+    if (kind) { state.sheet.kind = kind.dataset.kind; applyKind(); Array.prototype.forEach.call(document.querySelectorAll("[data-kind]"), function (b) { b.setAttribute("aria-pressed", String(b === kind)); }); return; }
     var a = e.target.closest("[data-action]"); if (!a) { if (e.target.id === "ov") closeSheet(); return; }
     var act = a.dataset.action;
     if (act === "open-add") openSheet();
     else if (act === "close") closeSheet();
-    else if (act === "del") { if (a.dataset.armed) store.delTrade(a.dataset.id); else { a.dataset.armed = "1"; a.textContent = "Löschen?"; a.style.width = "auto"; a.style.color = "var(--loss)"; setTimeout(function () { if (a.isConnected) { delete a.dataset.armed; a.textContent = "✕"; a.style.width = ""; a.style.color = ""; } }, 3000); } }
+    else if (act === "del" || act === "del-plan") { if (a.dataset.armed) (act === "del" ? store.delTrade : store.delPlan)(a.dataset.id); else { a.dataset.armed = "1"; a.textContent = "Löschen?"; a.style.width = "auto"; a.style.color = "var(--loss)"; setTimeout(function () { if (a.isConnected) { delete a.dataset.armed; a.textContent = "✕"; a.style.width = ""; a.style.color = ""; } }, 3000); } }
     else if (act === "bulk") bulkImport();
     else if (act === "save-prices") savePrices();
   });
@@ -362,6 +427,6 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
     store = db && uid ? dbStore(db, uid) : localStore();
     render();
   })();
-  store = { addTrade: function () {}, delTrade: function () {}, savePrices: function () {} };
+  store = { addTrade: function () {}, delTrade: function () {}, savePlan: function () {}, delPlan: function () {}, savePrices: function () {} };
 })();
 </script>

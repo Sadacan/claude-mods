@@ -109,8 +109,9 @@ def main(ordner, ausgabe):
             name = d.get("name") or ""
             key = isin or slug(name)
             e = instr.setdefault(key, {"isin": isin, "name": name, "seit": None})
-            if i.startswith("s_") and d.get("start"):
-                e["seit"] = min(filter(None, [e["seit"], d["start"]]))
+            start = d.get("start") if i.startswith("s_") else d.get("date")
+            if start:
+                e["seit"] = min(filter(None, [e["seit"], start]))
     quotes = {}
     for key, e in instr.items():
         sym = (alt.get(key) or {}).get("symbol") or aufloesen(e["isin"], e["name"], bool(e["seit"]))
@@ -122,6 +123,11 @@ def main(ordner, ausgabe):
             jahre = (datetime.date.today() - datetime.date.fromisoformat(e["seit"])).days / 365 + 0.1
             rng = "1y" if jahre <= 1 else "2y" if jahre <= 2 else "5y" if jahre <= 5 else "10y"
         c = chart(sym, rng)
+        if e["seit"] and len((c or {}).get("timestamp") or []) < 5:
+            # gespeichertes Symbol liefert keinen Verlauf: neu suchen
+            neu = aufloesen(e["isin"], e["name"], True)
+            if neu and neu != sym:
+                sym, c = neu, chart(neu, rng)
         m = (c or {}).get("meta") or {}
         if not m.get("regularMarketPrice"):
             print(f"Kein Kurs fuer {sym}", file=sys.stderr)

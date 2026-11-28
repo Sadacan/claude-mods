@@ -58,6 +58,10 @@ h1, h2 { margin: 0; font-weight: 600; }
 .chart text { fill: var(--muted); font-family: var(--mono); font-size: 9px; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .cost { fill: var(--track); stroke: var(--muted); stroke-width: 1.2; }
+.chart .vline { stroke: var(--accent); stroke-width: 1.8; fill: none; stroke-linejoin: round; }
+.chart .varea { fill: var(--accent); opacity: .12; }
+.seg-sm { min-width: 0; }
+.seg-sm button { min-height: 32px; padding: 5px 10px; font-size: 12.5px; }
 .chart .valline { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 3 3; fill: none; }
 .chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
@@ -193,30 +197,78 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   }
 
   // ---------- Darstellung ----------
+  // Depotwert über die Zeit aus Tageskursen (hist) und Stückzahlen
+  function valueSeries(trades, plans, quotes) {
+    var ev = [];
+    trades.forEach(function (t) { ev.push({ date: t.date, k: t.isin || slug(t.name), q: t.type === "sell" ? -t.qty : t.qty, px: t.price }); });
+    plans.forEach(function (p) {
+      var k = p.isin || slug(p.name), q = quotes[k]; if (!q || !q.hist) return;
+      var days = Object.keys(q.hist).sort(), j = 0;
+      planDates(p).forEach(function (dt) { while (j < days.length && days[j] < dt) j++; var px = j < days.length ? q.hist[days[j]] : q.price; ev.push({ date: dt, k: k, q: p.monthly / px, px: px }); });
+    });
+    if (!ev.length) return [];
+    ev.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    var start = ev[0].date, set = {};
+    Object.keys(quotes).forEach(function (k) { var h = quotes[k].hist || {}; Object.keys(h).forEach(function (d) { if (d >= start) set[d] = 1; }); });
+    var dates = Object.keys(set).sort(); if (dates.length < 2) return [];
+    var qty = {}, last = {}, i = 0, out = [];
+    dates.forEach(function (d) {
+      while (i < ev.length && ev[i].date <= d) { var e = ev[i++]; qty[e.k] = (qty[e.k] || 0) + e.q; if (last[e.k] == null) last[e.k] = e.px; }
+      var v = 0;
+      Object.keys(qty).forEach(function (k) { var h = quotes[k] && quotes[k].hist; if (h && h[d] != null) last[k] = h[d]; v += qty[k] * (last[k] || 0); });
+      out.push({ date: d, v: v });
+    });
+    return out;
+  }
+
+  var chartMode = "both";
+  try { chartMode = localStorage.getItem("etf-chart") || "both"; } catch (e) {}
+
   function chartSvg(c) {
     if (!c.steps.length) return "";
-    var W = 340, H = 150, L = 8, R = 8, T = 14, B = 22;
-    var t0 = new Date(c.steps[0].date).getTime(), t1 = Date.now();
-    if (t1 - t0 < 864e5 * 30) t1 = t0 + 864e5 * 30;
-    var maxY = Math.max(c.value, c.cost, 1, Math.max.apply(null, c.steps.map(function (s) { return s.cost; }))) * 1.12;
+    var W = 340, H = 160, L = 8, R = 8, T = 14, B = 22, DAY = 864e5;
+    var tToday = new Date(today()).getTime(), t0 = new Date(c.steps[0].date).getTime(), t1 = tToday;
+    if (t1 - t0 < DAY * 30) t1 = t0 + DAY * 30;
+    var vs = (c.series || []).slice();
+    if (vs.length) { if (vs[vs.length - 1].date < today()) vs.push({ date: today(), v: c.value }); else vs[vs.length - 1] = { date: vs[vs.length - 1].date, v: c.value }; }
+    var showV = chartMode !== "cost", showC = chartMode !== "value";
+    var maxY = 1;
+    if (showC) c.steps.forEach(function (s) { maxY = Math.max(maxY, s.cost); });
+    if (showV) { maxY = Math.max(maxY, c.value); vs.forEach(function (p) { maxY = Math.max(maxY, p.v); }); }
+    maxY *= 1.1;
     function X(t) { return L + (t - t0) / (t1 - t0) * (W - L - R); }
+    function XD(d) { return X(new Date(d).getTime()); }
     function Y(v) { return T + (1 - v / maxY) * (H - T - B); }
-    var d = "M" + X(t0).toFixed(1) + "," + Y(0).toFixed(1), prev = 0;
-    c.steps.forEach(function (s) { var x = X(new Date(s.date).getTime()).toFixed(1); d += " L" + x + "," + Y(prev).toFixed(1) + " L" + x + "," + Y(s.cost).toFixed(1); prev = s.cost; });
-    var xn = X(Date.now()).toFixed(1);
-    d += " L" + xn + "," + Y(prev).toFixed(1) + " L" + xn + "," + Y(0).toFixed(1) + " Z";
-    var lastY = Y(prev).toFixed(1), valY = Y(c.value).toFixed(1);
-    var mid = maxY / 1.12 / 2;
-    return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Eingezahlt und aktueller Wert">' +
+    var mid = maxY / 1.1 / 2, out = '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Verlauf von Depotwert und eingesetztem Geld">' +
       '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(0) + '" y2="' + Y(0) + '"/>' +
       '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(mid).toFixed(1) + '" y2="' + Y(mid).toFixed(1) + '"/>' +
-      '<text x="' + L + '" y="' + (Y(mid) - 3).toFixed(1) + '">' + esc(fmtEur(mid).replace(/,\d\d/, "")) + '</text>' +
-      '<path class="cost" d="' + d + '"/>' +
-      '<path class="valline" d="M' + X(new Date(c.steps[c.steps.length - 1].date).getTime()).toFixed(1) + "," + lastY + " L" + xn + "," + valY + '"/>' +
-      '<circle class="dot" cx="' + xn + '" cy="' + valY + '" r="4.5"/>' +
-      '<text x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(c.steps[0].date)) + '</text>' +
-      '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">heute</text></svg>' +
-      '<div class="legend"><span><i style="background:var(--track);border:1px solid var(--muted)"></i>Eingesetzt</span><span><i style="background:var(--accent)"></i>Wert heute</span></div>';
+      '<text x="' + L + '" y="' + (Y(mid) - 3).toFixed(1) + '">' + esc(fmtEur(mid).replace(/,\d\d/, "")) + "</text>";
+    if (showC) {
+      var d = "M" + X(t0).toFixed(1) + "," + Y(0).toFixed(1), prev = 0;
+      c.steps.forEach(function (s) { var x = XD(s.date).toFixed(1); d += " L" + x + "," + Y(prev).toFixed(1) + " L" + x + "," + Y(s.cost).toFixed(1); prev = s.cost; });
+      var xn = X(tToday).toFixed(1);
+      d += " L" + xn + "," + Y(prev).toFixed(1) + " L" + xn + "," + Y(0).toFixed(1) + " Z";
+      out += '<path class="cost" d="' + d + '"/>';
+    }
+    if (showV) {
+      if (vs.length >= 2) {
+        var line = vs.map(function (p, i) { return (i ? "L" : "M") + XD(p.date).toFixed(1) + "," + Y(p.v).toFixed(1); }).join(" ");
+        if (!showC) out += '<path class="varea" d="' + line + " L" + XD(vs[vs.length - 1].date).toFixed(1) + "," + Y(0).toFixed(1) + " L" + XD(vs[0].date).toFixed(1) + "," + Y(0).toFixed(1) + ' Z"/>';
+        out += '<path class="vline" d="' + line + '"/>';
+      }
+      out += '<circle class="dot" cx="' + X(tToday).toFixed(1) + '" cy="' + Y(c.value).toFixed(1) + '" r="4.5"/>';
+    }
+    out += '<text x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(c.steps[0].date)) + "</text>" +
+      '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">heute</text></svg>';
+    var leg = '<div class="legend">';
+    if (showV) leg += '<span><i style="background:var(--accent)"></i>Depotwert ' + esc(fmtEur(c.value)) + "</span>";
+    if (showC) leg += '<span><i style="background:var(--track);border:1px solid var(--muted)"></i>Investiert ' + esc(fmtEur(c.cost)) + "</span>";
+    if (showV && !(vs.length >= 2)) leg += "<span>Verlauf erscheint nach der nächsten Kursaktualisierung</span>";
+    return out + leg + "</div>";
+  }
+  function chartSwitch() {
+    var o = [["value", "Depotwert"], ["cost", "Investiert"], ["both", "Beides"]];
+    return '<div class="seg seg-sm" role="group" aria-label="Diagramm">' + o.map(function (x) { return '<button type="button" data-chart="' + x[0] + '" aria-pressed="' + (chartMode === x[0]) + '">' + x[1] + "</button>"; }).join("") + "</div>";
   }
 
   function glChip(gl, pct) { var k = cls(gl); return '<span class="chip ' + k + '">' + fmtSigned(gl) + " · " + fmtPct(pct) + "</span>"; }
@@ -229,7 +281,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
       (Math.abs(c.realized) > 0.004 ? '<div><span class="label">Realisiert</span><b class="num gl ' + cls(c.realized) + '">' + fmtSigned(c.realized) + "</b></div>" : "") + "</div></div>";
     if (demo) h += '<div class="banner">Beispielansicht mit erfundenen Zahlen. Mit dem ersten echten Eintrag verschwindet sie.</div>';
     else if (c.anyEst) h += '<div class="banner">Für manche Positionen fehlt ein aktueller Kurs oder Wert, dort rechnet die App mit dem Einsatz. Trag ihn im Reiter Kurse ein.</div>';
-    h += '<div class="card"><div class="section-head"><h2>Verlauf</h2></div>' + chartSvg(c) + "</div>";
+    h += '<div class="card"><div class="section-head" style="flex-wrap:wrap;gap:8px"><h2>Verlauf</h2>' + chartSwitch() + "</div>" + chartSvg(c) + "</div>";
     h += '<div class="card"><div class="section-head"><h2>Positionen</h2></div>';
     c.holdings.forEach(function (p) {
       var l2 = p.plan
@@ -288,6 +340,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   function render() {
     var demo = !state.trades.length && !state.plans.length && state.loaded;
     var c = compute(demo ? DEMO : state.trades, demo ? DEMO_PRICES : state.prices, demo ? DEMO_PLANS : state.plans, demo ? {} : state.quotes);
+    if (!demo) c.series = valueSeries(state.trades, state.plans, state.quotes);
     var h = '<div class="topbar"><h1>ETF Depot</h1><span>' + (state.backend === "db" ? (state.stand ? "Kurse vom " + esc(fmtStand(state.stand)) : "gespeichert, privat") : state.backend === "local" ? "nur in diesem Browser" : "lädt …") + "</span></div>";
     if (state.slow && !state.loaded) h += '<div class="banner warn">Daten sind noch nicht erreichbar. Das Depot lädt, sobald die Verbindung steht.</div>';
     if (state.msg) h += '<div class="banner warn">' + esc(state.msg) + "</div>";
@@ -423,6 +476,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
   // ---------- Ereignisse ----------
   document.addEventListener("click", function (e) {
     var tab = e.target.closest("[data-tab]"); if (tab) { state.tab = tab.dataset.tab; render(); window.scrollTo(0, 0); return; }
+    var ch = e.target.closest("[data-chart]"); if (ch) { chartMode = ch.dataset.chart; try { localStorage.setItem("etf-chart", chartMode); } catch (er) {} render(); return; }
     var kind = e.target.closest("[data-kind]");
     if (kind) { state.sheet.kind = kind.dataset.kind; applyKind(); Array.prototype.forEach.call(document.querySelectorAll("[data-kind]"), function (b) { b.setAttribute("aria-pressed", String(b === kind)); }); return; }
     var a = e.target.closest("[data-action]"); if (!a) { if (e.target.id === "ov") closeSheet(); return; }

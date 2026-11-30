@@ -36,8 +36,8 @@ def suche(q):
     return d.get("quotes", [])
 
 
-def chart(symbol, rng="5d"):
-    u = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range={rng}&interval=1d"
+def chart(symbol, rng="5d", interval="1d"):
+    u = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range={rng}&interval={interval}"
     d = get_json(u) or {}
     r = (d.get("chart") or {}).get("result") or []
     return r[0] if r else None
@@ -145,6 +145,26 @@ def main(ordner, ausgabe):
                 if b and d >= e["seit"]:
                     hist[d] = round(b, 4)
             q["hist"] = hist
+        # Intraday: letzter Handelstag in Minuten, letzte 5 Tage in 15 Minuten
+        for feld, rng_i, iv in (("day", "1d", "1m"), ("week", "5d", "15m")):
+            ci = chart(sym, rng_i, iv)
+            if not ci:
+                continue
+            ts = ci.get("timestamp") or []
+            cl = ((ci.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+            t_out, c_out = [], []
+            for a, b in zip(ts, cl):
+                if b:
+                    t_out.append(a); c_out.append(round(b, 4))
+            if t_out:
+                q[feld] = {"t": t_out, "c": c_out}
+            if feld == "day":
+                mi = ci.get("meta") or {}
+                q["prev"] = mi.get("chartPreviousClose") or mi.get("previousClose")
+                if mi.get("regularMarketPrice"):
+                    q["price"] = round(mi["regularMarketPrice"], 4)
+                    t = datetime.datetime.fromtimestamp(mi["regularMarketTime"], datetime.timezone.utc)
+                    q["time"], q["date"] = t.strftime("%Y-%m-%dT%H:%M:%SZ"), t.strftime("%Y-%m-%d")
         quotes[key] = q
         print(f"{e['name'] or key}: {q['price']} {q['currency']} ({sym})")
     json.dump({"stand": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "quotes": quotes},

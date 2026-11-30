@@ -35,7 +35,7 @@ h1, h2 { margin: 0; font-weight: 600; }
 .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .hero .value { font-size: 36px; font-weight: 500; letter-spacing: -.02em; margin: 4px 0 8px; }
 .hero .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
-.chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 13px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.chip { white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 13px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .chip.gain { color: var(--gain); background: var(--gain-bg); }
 .chip.loss { color: var(--loss); background: var(--loss-bg); }
 .chip.flat { color: var(--muted); background: var(--track); }
@@ -62,6 +62,18 @@ h1, h2 { margin: 0; font-weight: 600; }
 .chart .varea { fill: var(--accent); opacity: .12; }
 .seg-sm { min-width: 0; }
 .seg-sm button { min-height: 32px; padding: 5px 10px; font-size: 12.5px; }
+.month { border-top: 1px solid var(--line); }
+.month:first-of-type { border-top: 0; }
+.month summary { display: block; list-style: none; padding: 12px 0; cursor: pointer; min-height: 0; }
+.month summary::-webkit-details-marker { display: none; }
+.mrow { display: flex; flex-direction: column; gap: 6px; }
+.mrow .l1, .mrow .l2, .mdet .l2 { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.mrow .name { font-weight: 600; }
+.mrow .sub, .mdet .sub { color: var(--muted); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
+.mbars { display: flex; flex-direction: column; gap: 3px; }
+.mbars i { display: block; height: 5px; border-radius: 3px; }
+.mb-c { background: var(--muted); opacity: .55; } .mb-v { background: var(--accent); }
+.mdet { display: flex; flex-direction: column; gap: 4px; padding: 0 0 12px; }
 .chart .valline { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 3 3; fill: none; }
 .chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
@@ -108,6 +120,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
 <nav class="nav" id="nav" aria-label="Bereiche">
   <button type="button" data-tab="home" aria-current="true">Übersicht</button>
   <button type="button" data-tab="today" aria-current="false">Heute</button>
+  <button type="button" data-tab="months" aria-current="false">Monate</button>
   <button type="button" data-tab="trades" aria-current="false">Käufe</button>
   <button type="button" data-tab="prices" aria-current="false">Kurse</button>
 </nav>
@@ -374,6 +387,49 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
     return h + '<div class="banner">Neue Kurse kommen an Börsentagen jede Stunde (9:47 bis 17:47 Uhr) in Minutenauflösung von Yahoo Finance. Sekundenkurse bietet Yahoo nicht an, und die App selbst darf keine Kurse aus dem Internet laden.</div>';
   }
 
+  function renderMonths(c, demo) {
+    var trades = demo ? DEMO : state.trades, plans = demo ? DEMO_PLANS : state.plans, quotes = demo ? {} : state.quotes, prices = demo ? DEMO_PRICES : state.prices;
+    function priceOf(k, name) {
+      if (quotes[k]) return quotes[k].price;
+      var hit = c.holdings.filter(function (h) { return !h.plan && (h.isin === k || h.key === k || h.key === slug(name)); })[0];
+      return hit ? hit.cur : null;
+    }
+    var months = {}, MN = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    function add(date, name, k, qty, cost, reinv) {
+      var m = date.slice(0, 7), px = priceOf(k, name); if (px == null) px = cost / qty;
+      var o = months[m] = months[m] || { cost: 0, value: 0, reinv: 0, etf: {} };
+      o.cost += cost; o.value += qty * px; if (reinv) o.reinv += cost;
+      var e = o.etf[name] = o.etf[name] || { cost: 0, value: 0 }; e.cost += cost; e.value += qty * px;
+    }
+    trades.forEach(function (t) { if (t.type === "sell") return; add(t.date, t.name.replace(/\s*\(Beispiel\)/, ""), t.isin || slug(t.name), t.qty, t.qty * t.price + (t.fee || 0), t.note === "Wiederanlage"); });
+    plans.forEach(function (p) {
+      var k = p.isin || slug(p.name), q = quotes[k], days = q && q.hist ? Object.keys(q.hist).sort() : [], j = 0;
+      planDates(p).forEach(function (dt) {
+        while (j < days.length && days[j] < dt) j++;
+        var px = days.length ? (j < days.length ? q.hist[days[j]] : q.price) : null;
+        if (px) add(dt, p.name.replace(/^Sparplan\s+/, "").replace(/\s*\(.*\)$/, "") + " (Sparplan)", k, p.monthly / px, p.monthly, false);
+        else { var m = dt.slice(0, 7), o = months[m] = months[m] || { cost: 0, value: 0, reinv: 0, etf: {} }; o.cost += p.monthly; o.value += p.monthly; }
+      });
+    });
+    var keys = Object.keys(months).sort().reverse();
+    if (!keys.length) return '<div class="card"><div class="empty">Noch keine Käufe erfasst.</div></div>';
+    var tc = 0, tv = 0, maxV = 0;
+    keys.forEach(function (m) { tc += months[m].cost; tv += months[m].value; maxV = Math.max(maxV, months[m].cost, months[m].value); });
+    var h = '<div class="card hero"><div class="label">Alle Monate</div><div class="kv" style="margin-top:4px;padding-top:0;border-top:0"><div><span class="label">Investiert</span><b class="num">' + fmtEur(tc) +
+      '</b></div><div><span class="label">Heute wert</span><b class="num">' + fmtEur(tv) + '</b></div></div><div class="row" style="margin-top:10px">' + glChip(tv - tc, tc ? (tv - tc) / tc * 100 : 0) + "</div></div>";
+    if (demo) h += '<div class="banner">Beispielansicht mit erfundenen Zahlen.</div>';
+    h += '<div class="card"><div class="section-head"><h2>Je Monat</h2><span class="legend" style="margin:0"><span><i style="background:var(--muted)"></i>investiert</span><span><i style="background:var(--accent)"></i>heute</span></span></div>';
+    keys.forEach(function (m) {
+      var o = months[m], g = o.value - o.cost, y = m.slice(0, 4), mo = MN[+m.slice(5, 7) - 1];
+      h += '<details class="month"><summary><div class="mrow"><div class="l1"><span class="name">' + mo + " " + y + '</span><span class="num">' + fmtEur(o.cost) + " → " + fmtEur(o.value) + "</span></div>" +
+        '<div class="mbars"><i class="mb-c" style="width:' + (o.cost / Math.max(o.cost, o.value) * 100).toFixed(1) + '%"></i><i class="mb-v" style="width:' + (o.value / Math.max(o.cost, o.value) * 100).toFixed(1) + '%"></i></div>' +
+        '<div class="l2"><span class="sub">' + (o.reinv > 0.004 ? "davon " + fmtEur(o.reinv) + " Wiederanlage" : "") + "</span>" + glChip(g, o.cost ? g / o.cost * 100 : 0) + "</div></div></summary><div class=\"mdet\">";
+      Object.keys(o.etf).sort().forEach(function (n) { var e = o.etf[n]; h += '<div class="l2"><span class="sub">' + esc(n) + '</span><span class="sub num">' + fmtEur(e.cost) + " → " + fmtEur(e.value) + "</span></div>"; });
+      h += "</div></details>";
+    });
+    return h + '</div><div class="banner">„Heute“ heißt: die in diesem Monat gekauften Stücke zum aktuellen Kurs. Ausschüttungen, die du nicht wieder angelegt hast, sind nicht enthalten.</div>';
+  }
+
   function renderTrades(c) {
     var h = '<div class="card"><div class="section-head"><h2>Sparpläne</h2></div>';
     if (!c.planRows.length) h += '<div class="empty">Kein Sparplan erfasst. Wähle beim Erfassen „Sparplan".</div>';
@@ -423,6 +479,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: 
     if (state.msg) h += '<div class="banner warn">' + esc(state.msg) + "</div>";
     if (state.tab === "home") h += renderHome(c, demo);
     else if (state.tab === "today") h += renderToday(c, demo);
+    else if (state.tab === "months") h += renderMonths(c, demo);
     else if (state.tab === "trades") h += renderTrades(demo ? compute([], {}) : c);
     else h += renderPrices(demo ? compute([], {}) : c);
     var keep = {}, act = document.activeElement;
